@@ -1,0 +1,15 @@
+{
+  "name": "foodfast-root",
+  "version": "1.0.0",
+  "description": "FoodFast - Full Stack Online Food Ordering System",
+  "scripts": {
+    "setup": "cd backend && npm install && cd ../frontend && npm install",
+    "seed": "cd backend && npm run seed",
+    "backend": "cd backend && npm run dev",
+    "frontend": "cd frontend && npm run dev",
+    "start": "cd backend && npm start"
+  },
+  "keywords": ["food-ordering", "react", "express", "mysql", "fullstack"],
+  "author": "FoodFast Team",
+  "license": "MIT"
+}
