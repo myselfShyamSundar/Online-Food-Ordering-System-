@@ -45,6 +45,24 @@ const mockOrders = [
   }
 ];
 
+function withPopulation(promise) {
+  promise.populate = function(field) {
+    return withPopulation(promise.then(async result => {
+      const orders = Array.isArray(result) ? result : result ? [result] : [];
+      for (const order of orders) {
+        if (field === 'restaurant') {
+          order.restaurant = await Restaurant.findById(order.restaurant) || { name: 'Restaurant' };
+        }
+        if (field === 'user') {
+          order.user = await User.findById(order.user) || { _id: order.user, name: 'Customer' };
+        }
+      }
+      return result;
+    }));
+  };
+  return promise;
+}
+
 class Order {
   constructor(data) {
     this._id = data._id || (data.id ? String(data.id) : undefined);
@@ -59,7 +77,7 @@ class Order {
       instructions: data.instructions || ''
     };
     this.paymentMethod = data.paymentMethod || data.payment_method || 'COD';
-    this.paymentStatus = data.paymentStatus || data.payment_status || 'Completed';
+    this.paymentStatus = data.paymentStatus || data.payment_status || 'Pending';
     this.subtotal = Number(data.subtotal || 0);
     this.tax = Number(data.tax || 0);
     this.deliveryFee = Number(data.deliveryFee !== undefined ? data.deliveryFee : (data.delivery_fee !== undefined ? data.delivery_fee : 2.99));
@@ -83,39 +101,34 @@ class Order {
       return this;
     }
 
-    try {
-      if (this.id) {
-        // Update existing order status
-        await pool.query('UPDATE orders SET status = ? WHERE id = ?', [this.status, this.id]);
-        return this;
-      } else {
-        // Create new order in MySQL
-        const addr = this.deliveryAddress || {};
-        const [res] = await pool.query(
-          'INSERT INTO orders (user_id, restaurant_id, street, city, zip_code, instructions, payment_method, payment_status, subtotal, tax, delivery_fee, discount, total_amount, status, estimated_delivery_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [this.user || 1, this.restaurant || 1, addr.street || '', addr.city || '', addr.zipCode || '', addr.instructions || '', this.paymentMethod, this.paymentStatus, this.subtotal, this.tax, this.deliveryFee, this.discount, this.totalAmount, this.status, this.estimatedDeliveryTime]
-        );
-        this.id = res.insertId;
-        this._id = String(res.insertId);
-
-        // Insert order items
-        if (Array.isArray(this.orderItems)) {
-          for (let item of this.orderItems) {
-            await pool.query(
-              'INSERT INTO order_items (order_id, food_item_id, name, price, quantity, image) VALUES (?, ?, ?, ?, ?, ?)',
-              [this.id, item.foodItem || item._id || 1, item.name, item.price, item.quantity, item.image || '']
-            );
-          }
-        }
-        return this;
-      }
-    } catch (e) {
-      if (!this._id && !this.id) {
-        this._id = '65d1000000000000000002' + (mockOrders.length + 10);
-        this.id = mockOrders.length + 1;
-        mockOrders.push(this);
-      }
+    if (this.id) {
+      await pool.query('UPDATE orders SET status = ? WHERE id = ?', [this.status, this.id]);
       return this;
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const addr = this.deliveryAddress || {};
+      const [res] = await connection.query(
+        'INSERT INTO orders (user_id, restaurant_id, street, city, zip_code, instructions, payment_method, payment_status, subtotal, tax, delivery_fee, discount, total_amount, status, estimated_delivery_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [this.user || 1, this.restaurant || 1, addr.street || '', addr.city || '', addr.zipCode || '', addr.instructions || '', this.paymentMethod, this.paymentStatus, this.subtotal, this.tax, this.deliveryFee, this.discount, this.totalAmount, this.status, this.estimatedDeliveryTime]
+      );
+      for (const item of this.orderItems) {
+        await connection.query(
+          'INSERT INTO order_items (order_id, food_item_id, name, price, quantity, image) VALUES (?, ?, ?, ?, ?, ?)',
+          [res.insertId, item.foodItem || item._id || 1, item.name, item.price, item.quantity, item.image || '']
+        );
+      }
+      await connection.commit();
+      this.id = res.insertId;
+      this._id = String(res.insertId);
+      return this;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
   }
 
@@ -126,7 +139,7 @@ class Order {
         if (query.user) {
           results = results.filter(o => String(o.user) === String(query.user) || String(o.userId) === String(query.user));
         }
-        return results.map(o => new Order(o));
+        return results.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map(o => new Order(o));
       }
 
       try {
@@ -150,27 +163,11 @@ class Order {
         }
         return ordersList;
       } catch (e) {
-        let results = [...mockOrders];
-        return results.map(o => new Order(o));
+        throw e;
       }
     };
 
-    const promise = exec();
-    promise.sort = function() { return promise; };
-    promise.populate = function(field, selectStr) {
-      return promise.then(async (orders) => {
-        for (let o of orders) {
-          if (field === 'restaurant') {
-            o.restaurant = await Restaurant.findById(o.restaurant) || { name: 'Burger Craft & Co.', image: 'https://images.unsplash.com/photo-1571091718767-18b5b1457add' };
-          }
-          if (field === 'user') {
-            o.user = await User.findById(o.user) || { name: 'Alex Johnson', email: 'user@foodfast.com', phone: '+1 555-0199' };
-          }
-        }
-        return orders;
-      });
-    };
-    return promise;
+    return withPopulation(exec());
   }
 
   static findById(id) {
@@ -189,26 +186,11 @@ class Order {
           orderItems: items.map(i => ({ foodItem: i.food_item_id, name: i.name, price: i.price, quantity: i.quantity, image: i.image }))
         });
       } catch (e) {
-        const found = mockOrders.find(o => String(o._id) === String(id) || String(o.id) === String(id));
-        return found ? new Order(found) : null;
+        throw e;
       }
     };
 
-    const promise = exec();
-    promise.populate = function(field, selectStr) {
-      return promise.then(async (order) => {
-        if (order) {
-          if (field === 'user') {
-            order.user = await User.findById(order.user) || { _id: order.user, name: 'Alex Johnson', email: 'user@foodfast.com', phone: '+1 555-0199' };
-          }
-          if (field === 'restaurant') {
-            order.restaurant = await Restaurant.findById(order.restaurant) || { _id: order.restaurant, name: 'Burger Craft & Co.', address: '104 Gourmet Ave', phone: '+1 555-0199' };
-          }
-        }
-        return order;
-      });
-    };
-    return promise;
+    return withPopulation(exec());
   }
 }
 
