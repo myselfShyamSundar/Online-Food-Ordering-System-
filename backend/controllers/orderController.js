@@ -31,7 +31,7 @@ const createOrder = async (req, res, next) => {
       })),
       deliveryAddress,
       paymentMethod: paymentMethod || 'COD',
-      paymentStatus: 'Completed',
+      paymentStatus: 'Pending',
       subtotal,
       tax: tax || 0,
       deliveryFee: deliveryFee !== undefined ? deliveryFee : 2.99,
@@ -55,8 +55,7 @@ const createOrder = async (req, res, next) => {
 const getMyOrders = async (req, res, next) => {
   try {
     const orders = await Order.find({ user: req.user._id })
-      .populate('restaurant', 'name image')
-      .sort({ createdAt: -1 });
+      .populate('restaurant', 'name image');
 
     res.json({
       success: true,
@@ -97,8 +96,7 @@ const getAllOrders = async (req, res, next) => {
   try {
     const orders = await Order.find({})
       .populate('user', 'name email phone')
-      .populate('restaurant', 'name')
-      .sort({ createdAt: -1 });
+      .populate('restaurant', 'name');
 
     res.json({
       success: true,

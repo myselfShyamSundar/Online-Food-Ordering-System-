@@ -61,19 +61,7 @@ export default function CheckoutModal({ isOpen, onClose, onOrderPlaced, openAuth
       }
     } catch (err) {
       console.error('Order creation error:', err);
-      // Fallback mock order if backend is starting or offline
-      const mockOrder = {
-        _id: 'ORD-' + Math.floor(100000 + Math.random() * 900000),
-        orderItems: cartItems,
-        deliveryAddress: address,
-        paymentMethod,
-        totalAmount,
-        status: 'Pending',
-        createdAt: new Date().toISOString()
-      };
-      clearCart();
-      onOrderPlaced(mockOrder);
-      onClose();
+      setError('Unable to confirm your order. Check your order history before retrying.');
     } finally {
       setLoading(false);
     }

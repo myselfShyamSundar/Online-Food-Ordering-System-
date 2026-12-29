@@ -19,9 +19,9 @@ export const CartProvider = ({ children }) => {
     setCartItems(prevItems => {
       const existingIndex = prevItems.findIndex(item => item._id === foodItem._id);
       if (existingIndex > -1) {
-        const updated = [...prevItems];
-        updated[existingIndex].quantity += quantity;
-        return updated;
+        return prevItems.map((item, index) =>
+          index === existingIndex ? { ...item, quantity: item.quantity + quantity } : item
+        );
       }
       return [...prevItems, { ...foodItem, quantity }];
     });
